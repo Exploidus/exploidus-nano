@@ -1,0 +1,47 @@
+[package]
+name = "exploidus-nano"
+version = "0.1.0"
+edition = "2021"
+authors = ["Rahad Bhuiya <rahadbhuiya2021@gmail.com>", "Sonali Rani"]
+description = "Sub-24KB zero-heap capability-gated micro-unikernel for deterministic x86_64 real-time control"
+license = "GPL-2.0-only"
+repository = "https://github.com/Exploidus/exploidus-nano"
+homepage = "https://github.com/Exploidus/exploidus-nano"
+readme = "README.md"
+keywords = ["microkernel", "no-std", "x86_64", "capability", "uefi"]
+categories = ["no-std", "os", "embedded"]
+exclude = ["paper/", "docs/*.docx"]
+
+[features]
+default = []
+baremetal = []
+uefi = []
+
+[lib]
+name = "exploidus_nano"
+path = "src/lib.rs"
+
+[[bin]]
+name = "exploidus-nano"
+path = "src/main.rs"
+test = false
+required-features = ["baremetal"]
+
+[[bin]]
+name = "exploidus-uefi"
+path = "src/uefi_main.rs"
+test = false
+required-features = ["uefi"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

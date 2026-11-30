@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-unknown-none, x86_64-unknown-uefi
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run clippy
+        run: cargo clippy --lib --tests -- -D warnings
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build bare-metal BIOS target
+        run: cargo build --release --features baremetal --target x86_64-unknown-none
+
+      - name: Build Pure UEFI target
+        run: cargo build --release --features uefi --target x86_64-unknown-uefi

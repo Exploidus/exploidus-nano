@@ -1,0 +1,4 @@
+target/
+paper/
+docs/*.docx
+**/*.rs.bk
