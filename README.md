@@ -47,6 +47,43 @@ cargo build --release --features riscv64 --target riscv64gc-unknown-none-elf
 
 Prebuilt bootable `exploidus-nano.iso` (BIOS + UEFI) and per-architecture binaries are automatically built in GitHub Actions and attached to tagged `v*` releases.
 
+## Booting the ISO & Architecture Binaries
+
+**1. Boot `exploidus-nano.iso` in QEMU (Legacy BIOS):**
+```bash
+qemu-system-x86_64 -cdrom exploidus-nano.iso -serial stdio -no-reboot -m 32M
+```
+
+**2. Boot `exploidus-nano.iso` in QEMU (Pure UEFI with OVMF):**
+```bash
+qemu-system-x86_64 -bios /usr/share/ovmf/OVMF.fd -cdrom exploidus-nano.iso -serial stdio -no-reboot -m 64M
+```
+
+**3. Flash ISO to USB for Real x86_64 Hardware:**
+```bash
+sudo dd if=exploidus-nano.iso of=/dev/sdX bs=4M status=progress oflag=sync
+```
+*(On Windows, flash `exploidus-nano.iso` directly using Rufus or balenaEtcher.)*
+
+**4. Boot ARM64 (`AArch64`) & RISC-V 64 in QEMU:**
+```bash
+qemu-system-aarch64 -machine virt -cpu cortex-a53 -nographic -kernel target/aarch64-unknown-none/release/exploidus-arm64
+qemu-system-riscv64 -machine virt -bios none -nographic -kernel target/riscv64gc-unknown-none-elf/release/exploidus-riscv64
+```
+
+## Using as a `#![no_std]` Rust Crate
+
+Add `exploidus-nano` to your bare-metal or RTOS firmware:
+```bash
+cargo add exploidus-nano
+```
+
+Core modules exposed by `exploidus_nano`:
+- `exploidus_nano::cap` & `exploidus_nano::mpu` — MAC capability tokens and non-overlapping MPU region guards
+- `exploidus_nano::bus` — capability-gated `CAN`, `SPI`, `I2C`, `UART`, and `PCIe` drivers
+- `exploidus_nano::smp` — APIC/SMP multi-core bring-up and inter-core mailbox IPC
+- `exploidus_nano::sched` & `exploidus_nano::gnc` — 100 Hz cyclic WCET scheduler and Joseph-form Kalman estimator
+
 Kani proofs (Linux):
 ```bash
 cargo kani --lib --output-format terse
