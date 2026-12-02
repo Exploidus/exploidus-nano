@@ -3,15 +3,17 @@
 
 use core::arch::global_asm;
 use core::panic::PanicInfo;
-use exploidus_nano::arch::{self, UserExitReason};
+use exploidus_nano::arch::{self, UserExitReason, SYS_IPC_RECV, SYS_IPC_SEND};
 use exploidus_nano::audit::{AuditKind, AuditLog};
 use exploidus_nano::cap::{CapabilityGate, CapabilityToken, PERM_ACTUATE, PERM_READ, PERM_WRITE};
 use exploidus_nano::drivers::{MmioAuth, MmioPort};
 use exploidus_nano::gnc::{ActuatorBus, ScalarEstimator};
+use exploidus_nano::ipc::IpcEndpoint;
 use exploidus_nano::mpu::{MpuTable, REGION_MMIO, REGION_READ, REGION_WRITE};
 use exploidus_nano::paging::{PageTablePool, UserAddressSpace, USER_VIRT_BASE};
 use exploidus_nano::rng::boot_secret_128;
 use exploidus_nano::sched::CyclicScheduler;
+use exploidus_nano::smp::SmpRegistry;
 use exploidus_nano::{serial, vga};
 
 global_asm!(
@@ -119,10 +121,27 @@ user_gnc_start:
     xor rsi, rsi
     xor rdx, rdx
     int 0x80
+    mov rax, 2
+    mov rdi, 0x42
+    xor rsi, rsi
+    xor rdx, rdx
+    int 0x80
     xor rax, rax
     xor rdi, rdi
     int 0x80
 user_gnc_end:
+
+.global user_telem_start, user_telem_end
+user_telem_start:
+    mov rax, 3
+    xor rdi, rdi
+    xor rsi, rsi
+    xor rdx, rdx
+    int 0x80
+    mov rdi, rax
+    xor rax, rax
+    int 0x80
+user_telem_end:
 
 .global user_rogue_start, user_rogue_end
 user_rogue_start:
@@ -138,13 +157,17 @@ user_rogue_end:
 extern "C" {
     static user_gnc_start: u8;
     static user_gnc_end: u8;
+    static user_telem_start: u8;
+    static user_telem_end: u8;
     static user_rogue_start: u8;
     static user_rogue_end: u8;
 }
 
 const TASK_GNC: u16 = 1;
 const TASK_ROGUE: u16 = 2;
+const TASK_TELEM: u16 = 3;
 const RES_THRUSTER: u16 = 0x10;
+const RES_IPC: u16 = 0x20;
 const THRUSTER_MMIO_BASE: u64 = 0xFE00_1000;
 const THRUSTER_MMIO_SIZE: u64 = 0x1000;
 
@@ -154,9 +177,11 @@ const USER_STACK_VIRT: u64 = USER_VIRT_BASE + 0x1000;
 #[repr(C, align(4096))]
 struct Page4K([u8; 4096]);
 
-static mut PT_POOL: PageTablePool<16> = PageTablePool::new();
+static mut PT_POOL: PageTablePool<24> = PageTablePool::new();
 static mut USER_GNC_CODE: Page4K = Page4K([0; 4096]);
 static mut USER_GNC_STACK: Page4K = Page4K([0; 4096]);
+static mut USER_TELEM_CODE: Page4K = Page4K([0; 4096]);
+static mut USER_TELEM_STACK: Page4K = Page4K([0; 4096]);
 static mut USER_ROGUE_CODE: Page4K = Page4K([0; 4096]);
 static mut USER_ROGUE_STACK: Page4K = Page4K([0; 4096]);
 
@@ -167,7 +192,11 @@ struct KernelRuntime {
     estimator: ScalarEstimator,
     actuator: ActuatorBus,
     thruster_mmio: MmioPort,
+    ipc_ep: IpcEndpoint,
     gnc_token: CapabilityToken,
+    ipc_tx_token: CapabilityToken,
+    ipc_rx_token: CapabilityToken,
+    ipc_delivered: u64,
     tick_now: u64,
 }
 
@@ -261,6 +290,53 @@ fn ring3_actuate_syscall(_arg0: u64, _arg1: u64, _arg2: u64) -> i64 {
     0
 }
 
+fn ring3_ipc_syscall(num: u64, arg0: u64, _arg1: u64, _arg2: u64) -> i64 {
+    let rt = match unsafe { (*core::ptr::addr_of_mut!(RUNTIME)).as_mut() } {
+        Some(r) => r,
+        None => return -1,
+    };
+    match num {
+        SYS_IPC_SEND => {
+            let payload = arg0.to_le_bytes();
+            if rt
+                .ipc_ep
+                .send(
+                    &rt.gate,
+                    &mut rt.audit,
+                    &rt.ipc_tx_token,
+                    TASK_GNC,
+                    rt.tick_now,
+                    &payload,
+                )
+                .is_ok()
+            {
+                0
+            } else {
+                -1
+            }
+        }
+        SYS_IPC_RECV => {
+            match rt.ipc_ep.recv(
+                &rt.gate,
+                &mut rt.audit,
+                &rt.ipc_rx_token,
+                TASK_TELEM,
+                rt.tick_now,
+            ) {
+                Ok(msg) => {
+                    rt.ipc_delivered = rt.ipc_delivered.saturating_add(1);
+                    let mut buf = [0u8; 8];
+                    let n = msg.len.min(8);
+                    buf[..n].copy_from_slice(&msg.data[..n]);
+                    u64::from_le_bytes(buf) as i64
+                }
+                Err(_) => -1,
+            }
+        }
+        _ => -1,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
     vga::clear();
@@ -269,6 +345,9 @@ pub extern "C" fn kernel_main() -> ! {
 
     arch::init_gdt_tss();
     arch::enable_nxe();
+
+    let mut smp = SmpRegistry::new();
+    let bsp_apic = smp.init_bsp_lapic();
 
     let mut gate = CapabilityGate::new(boot_secret_128());
     let mut mpu = MpuTable::new();
@@ -292,6 +371,18 @@ pub extern "C" fn kernel_main() -> ! {
             arch::halt_until_interrupt();
         },
     };
+    let ipc_tx_token = match gate.mint(TASK_GNC, RES_IPC, PERM_WRITE) {
+        Ok(t) => t,
+        Err(_) => loop {
+            arch::halt_until_interrupt();
+        },
+    };
+    let ipc_rx_token = match gate.mint(TASK_TELEM, RES_IPC, PERM_READ) {
+        Ok(t) => t,
+        Err(_) => loop {
+            arch::halt_until_interrupt();
+        },
+    };
 
     unsafe {
         let rt_ptr = core::ptr::addr_of_mut!(RUNTIME);
@@ -302,17 +393,26 @@ pub extern "C" fn kernel_main() -> ! {
             estimator: ScalarEstimator::new(0.0, 1.0, 0.01, 0.25),
             actuator: ActuatorBus::new(RES_THRUSTER),
             thruster_mmio: MmioPort::new(THRUSTER_MMIO_BASE, RES_THRUSTER),
+            ipc_ep: IpcEndpoint::new(RES_IPC),
             gnc_token,
+            ipc_tx_token,
+            ipc_rx_token,
+            ipc_delivered: 0,
             tick_now: 0,
         });
     }
 
     // Build isolated Ring 3 address spaces (W^X + supervisor-only kernel)
-    let (gnc_cr3, rogue_cr3) = unsafe {
+    let (gnc_cr3, telem_cr3, rogue_cr3) = unsafe {
         copy_code_page(
             core::ptr::addr_of!(user_gnc_start),
             core::ptr::addr_of!(user_gnc_end),
             &mut *core::ptr::addr_of_mut!(USER_GNC_CODE),
+        );
+        copy_code_page(
+            core::ptr::addr_of!(user_telem_start),
+            core::ptr::addr_of!(user_telem_end),
+            &mut *core::ptr::addr_of_mut!(USER_TELEM_CODE),
         );
         copy_code_page(
             core::ptr::addr_of!(user_rogue_start),
@@ -341,6 +441,26 @@ pub extern "C" fn kernel_main() -> ! {
             )
             .expect("gnc stack map");
 
+        let mut telem_as = UserAddressSpace::create(pool).expect("telem cr3");
+        telem_as
+            .map_user_4k(
+                USER_CODE_VIRT,
+                core::ptr::addr_of!(USER_TELEM_CODE) as u64,
+                false,
+                true,
+                false,
+            )
+            .expect("telem code map");
+        telem_as
+            .map_user_4k(
+                USER_STACK_VIRT,
+                core::ptr::addr_of!(USER_TELEM_STACK) as u64,
+                true,
+                false,
+                false,
+            )
+            .expect("telem stack map");
+
         let mut rogue_as = UserAddressSpace::create(pool).expect("rogue cr3");
         rogue_as
             .map_user_4k(
@@ -361,14 +481,22 @@ pub extern "C" fn kernel_main() -> ! {
             )
             .expect("rogue stack map");
 
-        (gnc_as.cr3(), rogue_as.cr3())
+        (gnc_as.cr3(), telem_as.cr3(), rogue_as.cr3())
     };
 
     arch::init_100hz_timer();
-    log_both("[exploidus-nano] GDT/TSS/NXE + per-task CR3 + 100Hz PIT armed\n");
+    log_both("[exploidus-nano] GDT/TSS/NXE + LAPIC(id=");
+    log_u64(bsp_apic as u64);
+    log_both(") + per-task CR3 + 100Hz PIT armed\n");
 
     // Prove hardware MMU isolation: Ring 3 rogue task attempts direct kernel read -> #PF
-    let rogue_exit = arch::run_ring3(USER_CODE_VIRT, USER_STACK_VIRT + 4096, rogue_cr3, None);
+    let rogue_exit = arch::run_ring3(
+        USER_CODE_VIRT,
+        USER_STACK_VIRT + 4096,
+        rogue_cr3,
+        None,
+        None,
+    );
     if let UserExitReason::Fault {
         vector,
         error_code,
@@ -407,13 +535,21 @@ pub extern "C" fn kernel_main() -> ! {
             USER_STACK_VIRT + 4096,
             gnc_cr3,
             Some(ring3_actuate_syscall),
+            Some(ring3_ipc_syscall),
+        );
+        let _ = arch::run_ring3(
+            USER_CODE_VIRT,
+            USER_STACK_VIRT + 4096,
+            telem_cr3,
+            None,
+            Some(ring3_ipc_syscall),
         );
 
         if now == 1 || now.is_multiple_of(100) {
-            let act_count = unsafe {
+            let (act_count, ipc_count) = unsafe {
                 (*core::ptr::addr_of!(RUNTIME))
                     .as_ref()
-                    .map_or(0, |r| r.actuator.command_count)
+                    .map_or((0, 0), |r| (r.actuator.command_count, r.ipc_delivered))
             };
             log_both("[exploidus-nano] tick=");
             log_u64(now);
@@ -421,6 +557,8 @@ pub extern "C" fn kernel_main() -> ! {
             log_u64(sched.frames_executed());
             log_both(" ring3_act=");
             log_u64(act_count);
+            log_both(" ring3_ipc=");
+            log_u64(ipc_count);
             log_both("\n");
         }
     }

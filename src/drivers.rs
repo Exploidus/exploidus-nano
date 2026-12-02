@@ -26,7 +26,14 @@ pub struct MmioAuth<'a, const N: usize> {
 pub struct MmioPort {
     base_addr: u64,
     resource_id: u16,
-    #[cfg(not(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi"))))]
+    #[cfg(not(all(
+        any(
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "riscv64"
+        ),
+        any(target_os = "none", target_os = "uefi")
+    )))]
     shadow: u64,
 }
 
@@ -35,7 +42,14 @@ impl MmioPort {
         Self {
             base_addr,
             resource_id,
-            #[cfg(not(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi"))))]
+            #[cfg(not(all(
+                any(
+                    target_arch = "x86_64",
+                    target_arch = "aarch64",
+                    target_arch = "riscv64"
+                ),
+                any(target_os = "none", target_os = "uefi")
+            )))]
             shadow: 0,
         }
     }
@@ -82,13 +96,27 @@ impl MmioPort {
             return Err(DriverError::Mpu(err));
         }
 
-        #[cfg(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi")))]
+        #[cfg(all(
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "riscv64"
+            ),
+            any(target_os = "none", target_os = "uefi")
+        ))]
         // SAFETY: Capability and MPU bounds checks succeeded for this MMIO register.
         unsafe {
             core::ptr::write_volatile(addr as *mut u64, value);
         }
 
-        #[cfg(not(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi"))))]
+        #[cfg(not(all(
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "riscv64"
+            ),
+            any(target_os = "none", target_os = "uefi")
+        )))]
         {
             self.shadow = value;
         }
@@ -139,11 +167,25 @@ impl MmioPort {
             return Err(DriverError::Mpu(err));
         }
 
-        #[cfg(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi")))]
+        #[cfg(all(
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "riscv64"
+            ),
+            any(target_os = "none", target_os = "uefi")
+        ))]
         // SAFETY: Capability and MPU bounds checks succeeded for this MMIO register.
         let val = unsafe { core::ptr::read_volatile(addr as *const u64) };
 
-        #[cfg(not(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi"))))]
+        #[cfg(not(all(
+            any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "riscv64"
+            ),
+            any(target_os = "none", target_os = "uefi")
+        )))]
         let val = self.shadow;
 
         Ok(val)

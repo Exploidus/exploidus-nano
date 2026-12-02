@@ -1,4 +1,7 @@
 use exploidus_nano::audit::{AuditKind, AuditLog};
+use exploidus_nano::bus::{
+    CanController, CanFrame, EthernetMac, I2cMaster, PcieEcam, SpiMaster, UartMmio,
+};
 use exploidus_nano::cap::{
     CapError, CapabilityGate, PERM_ACTUATE, PERM_DELEGATE, PERM_READ, PERM_WRITE,
 };
@@ -12,6 +15,7 @@ use exploidus_nano::paging::{
 };
 use exploidus_nano::rng::boot_secret_128;
 use exploidus_nano::sched::{CyclicScheduler, SchedError, SlotStatus};
+use exploidus_nano::smp::SmpRegistry;
 
 #[test]
 fn capability_gate_prevents_forged_unauthorized_and_revoked_actuation() {
@@ -284,4 +288,83 @@ fn ipc_endpoint_enforces_capability_isolation_and_bounds() {
         ep.send(&gate, &mut audit, &tx_tok, 1, 4, b"after-revoke"),
         Err(IpcError::Capability(CapError::Revoked))
     );
+}
+
+#[test]
+fn bus_drivers_and_smp_enforce_capabilities_and_bounds() {
+    let mut gate = CapabilityGate::new([0x2468_1357_9BDF_0246, 0x1122_3344_5566_7788]);
+    let mut mpu = MpuTable::new();
+    let mut audit: AuditLog<16> = AuditLog::new();
+
+    mpu.grant(
+        1,
+        0x1000_0000,
+        0x10000,
+        REGION_READ | REGION_WRITE | REGION_MMIO,
+    )
+    .expect("grant bus mmio");
+    let tok = gate
+        .mint(1, 0x30, PERM_READ | PERM_WRITE)
+        .expect("mint bus");
+
+    let mut uart = UartMmio::new(0x1000_0000, 0x30);
+    let mut spi = SpiMaster::new(0x1000_1000, 0x30);
+    let mut i2c = I2cMaster::new(0x1000_2000, 0x30);
+    let mut can = CanController::new(0x1000_3000, 0x30);
+    let pcie = PcieEcam::new(0x1000_4000, 0x30);
+    let mut eth = EthernetMac::new(0x1000_5000, 0x30);
+
+    let mut auth = MmioAuth {
+        gate: &gate,
+        mpu: &mpu,
+        audit: &mut audit,
+        token: &tok,
+        caller_task: 1,
+        tick: 1,
+    };
+
+    assert_eq!(uart.write_bytes(&mut auth, b"OK"), Ok(2));
+
+    let mut rx_spi = [0u8; 2];
+    assert_eq!(
+        spi.transfer(&mut auth, 0, &[0xAA, 0x55], &mut rx_spi),
+        Ok(2)
+    );
+
+    let mut rx_i2c = [0u8; 1];
+    assert!(i2c
+        .write_read(&mut auth, 0x68, &[0x75], &mut rx_i2c)
+        .is_ok());
+
+    let frame = CanFrame {
+        id: 0x120,
+        dlc: 4,
+        extended: false,
+        data: [1, 2, 3, 4, 0, 0, 0, 0],
+    };
+    assert!(can.transmit(&mut auth, &frame).is_ok());
+    assert_eq!(can.tx_count, 1);
+
+    // Invalid DLC > 8 must fail
+    let bad_frame = CanFrame {
+        id: 0x120,
+        dlc: 9,
+        extended: false,
+        data: [0; 8],
+    };
+    assert_eq!(
+        can.transmit(&mut auth, &bad_frame),
+        Err(DriverError::Mpu(RegionError::InvalidRange))
+    );
+
+    assert!(pcie.read_vendor_device(&mut auth, 0, 0, 0).is_ok());
+    assert!(eth.send_frame(&mut auth, &[0xFF; 64]).is_ok());
+    assert_eq!(eth.packets_sent, 1);
+
+    let mut smp = SmpRegistry::new();
+    let bsp = smp.init_bsp_lapic();
+    assert_eq!(smp.online_count(), 1);
+    assert_eq!(smp.cpu(0).expect("bsp").apic_id, bsp);
+    assert!(smp.register_cpu(1, false).is_some());
+    assert_eq!(smp.online_count(), 2);
 }

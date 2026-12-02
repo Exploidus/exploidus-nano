@@ -367,7 +367,13 @@ extern "efiapi" fn efi_main(image_handle: *mut c_void, st: *const EfiSystemTable
     arch::init_100hz_timer();
     serial::write_str("[exploidus-nano] UEFI GDT/TSS/NXE + per-task CR3 + 100Hz PIT armed\n");
 
-    let rogue_exit = arch::run_ring3(USER_CODE_VIRT, USER_STACK_VIRT + 4096, rogue_cr3, None);
+    let rogue_exit = arch::run_ring3(
+        USER_CODE_VIRT,
+        USER_STACK_VIRT + 4096,
+        rogue_cr3,
+        None,
+        None,
+    );
     if let UserExitReason::Fault {
         vector,
         error_code,
@@ -406,6 +412,7 @@ extern "efiapi" fn efi_main(image_handle: *mut c_void, st: *const EfiSystemTable
             USER_STACK_VIRT + 4096,
             gnc_cr3,
             Some(ring3_actuate_syscall),
+            None,
         );
 
         if now == 1 || now.is_multiple_of(100) {

@@ -10,6 +10,11 @@ pub const TSS_SEL: u16 = 0x28;
 
 pub const SYS_EXIT: u64 = 0;
 pub const SYS_ACTUATE: u64 = 1;
+pub const SYS_IPC_SEND: u64 = 2;
+pub const SYS_IPC_RECV: u64 = 3;
+
+pub type ActuateSyscallFn = fn(u64, u64, u64) -> i64;
+pub type IpcSyscallFn = fn(u64, u64, u64, u64) -> i64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserExitReason {
@@ -148,7 +153,8 @@ mod hw {
         pub fault_vec: u64,
         pub fault_err: u64,
         pub fault_cr2: u64,
-        pub actuate_handler: Option<fn(u64, u64, u64) -> i64>,
+        pub actuate_handler: Option<super::ActuateSyscallFn>,
+        pub ipc_handler: Option<super::IpcSyscallFn>,
     }
 
     #[repr(C, align(16))]
@@ -179,6 +185,7 @@ mod hw {
         fault_err: 0,
         fault_cr2: 0,
         actuate_handler: None,
+        ipc_handler: None,
     };
 
     extern "sysv64" {
@@ -380,6 +387,13 @@ return_to_kernel_asm:
                         -1
                     }
                 }
+                super::SYS_IPC_SEND | super::SYS_IPC_RECV => {
+                    if let Some(handler) = (*st).ipc_handler {
+                        handler(num, arg0, arg1, arg2)
+                    } else {
+                        -1
+                    }
+                }
                 _ => -1,
             }
         }
@@ -527,7 +541,8 @@ return_to_kernel_asm:
         entry: u64,
         user_rsp: u64,
         user_cr3: u64,
-        actuate_handler: Option<fn(u64, u64, u64) -> i64>,
+        actuate_handler: Option<super::ActuateSyscallFn>,
+        ipc_handler: Option<super::IpcSyscallFn>,
     ) -> UserExit {
         let kcr3 = current_cr3();
         unsafe {
@@ -541,6 +556,7 @@ return_to_kernel_asm:
             (*st).fault_err = 0;
             (*st).fault_cr2 = 0;
             (*st).actuate_handler = actuate_handler;
+            (*st).ipc_handler = ipc_handler;
 
             enter_user_asm(entry, user_rsp, user_cr3, USER_CS as u64, USER_DS as u64);
 
@@ -585,9 +601,10 @@ pub fn run_ring3(
     entry: u64,
     user_rsp: u64,
     user_cr3: u64,
-    actuate_handler: Option<fn(u64, u64, u64) -> i64>,
+    actuate_handler: Option<ActuateSyscallFn>,
+    ipc_handler: Option<IpcSyscallFn>,
 ) -> UserExit {
-    hw::run_ring3(entry, user_rsp, user_cr3, actuate_handler)
+    hw::run_ring3(entry, user_rsp, user_cr3, actuate_handler, ipc_handler)
 }
 
 #[cfg(not(all(target_arch = "x86_64", any(target_os = "none", target_os = "uefi"))))]
@@ -595,7 +612,8 @@ pub fn run_ring3(
     _entry: u64,
     _user_rsp: u64,
     _user_cr3: u64,
-    _actuate_handler: Option<fn(u64, u64, u64) -> i64>,
+    _actuate_handler: Option<ActuateSyscallFn>,
+    _ipc_handler: Option<IpcSyscallFn>,
 ) -> UserExit {
     UserExit {
         reason: UserExitReason::Exited(0),

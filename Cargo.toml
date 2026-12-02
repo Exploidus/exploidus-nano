@@ -16,6 +16,8 @@ exclude = ["paper/", "docs/*.docx"]
 default = []
 baremetal = []
 uefi = []
+arm64 = []
+riscv64 = []
 
 [lib]
 name = "exploidus_nano"
@@ -32,6 +34,18 @@ name = "exploidus-uefi"
 path = "src/uefi_main.rs"
 test = false
 required-features = ["uefi"]
+
+[[bin]]
+name = "exploidus-arm64"
+path = "src/arm64_main.rs"
+test = false
+required-features = ["arm64"]
+
+[[bin]]
+name = "exploidus-riscv64"
+path = "src/riscv64_main.rs"
+test = false
+required-features = ["riscv64"]
 
 [profile.dev]
 panic = "abort"
