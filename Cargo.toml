@@ -1,14 +1,14 @@
 [package]
 name = "exploidus-nano"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Rahad Bhuiya <rahadbhuiya2021@gmail.com>", "Sonali Rani"]
-description = "Sub-24KB zero-heap capability-gated micro-unikernel for deterministic x86_64 real-time control"
+description = "Zero-heap capability-gated micro-unikernel for deterministic x86_64, ARM64 & RISC-V real-time control"
 license = "GPL-2.0-only"
 repository = "https://github.com/Exploidus/exploidus-nano"
 homepage = "https://github.com/Exploidus/exploidus-nano"
 readme = "README.md"
-keywords = ["microkernel", "no-std", "x86_64", "capability", "uefi"]
+keywords = ["microkernel", "no-std", "arm64", "riscv", "rtos"]
 categories = ["no-std", "os", "embedded"]
 exclude = ["paper/", "docs/*.docx"]
 
