@@ -1,6 +1,6 @@
 # exploidus-nano
 
-Minimal `#![no_std]`, zero-heap `x86_64` micro-unikernel (`< 24 KB`) with Ring-3 isolation, per-task `CR3` paging, capability-gated MMIO/IPC, and a 100 Hz control loop.
+Minimal `#![no_std]`, zero-heap multi-architecture micro-unikernel (`< 64 KB` full-feature footprint) for `x86_64`, `ARM64` (`AArch64`), and `RISC-V 64` with Ring-3 isolation, per-task `CR3` paging, capability-gated MMIO/IPC, industrial bus drivers (`CAN`, `SPI`, `I2C`, `UART`, `PCIe`), APIC/SMP multi-core scheduling, and a 100 Hz control loop.
 
 ## Authors
 
@@ -10,10 +10,11 @@ Minimal `#![no_std]`, zero-heap `x86_64` micro-unikernel (`< 24 KB`) with Ring-3
 ## Layout
 
 - `src/main.rs` / `src/uefi_main.rs`: Multiboot1 (`0x1BADB002`) and Pure UEFI (`ExitBootServices`) entry points.
-- `src/arch.rs`: GDT, 64-bit TSS (`RSP0`), IDT (`#UD`, `#DF`, `#GP`, `#PF`, `INT 0x80`, `IRQ0`), 8259 PIC, 100 Hz PIT, and Ring-3 entry/fault recovery.
+- `src/arm64_main.rs` / `src/riscv64_main.rs`: `AArch64` and `RISC-V 64` bare-metal entry points (`linker_arm64.ld`, `linker_riscv64.ld`).
+- `src/arch.rs` / `src/smp.rs`: GDT, 64-bit TSS (`RSP0`), IDT (`#UD`, `#DF`, `#GP`, `#PF`, `INT 0x80`, `IRQ0`), 8259 PIC, APIC/SMP multi-core coordination, 100 Hz PIT, and Ring-3 entry/fault recovery.
 - `src/paging.rs`: static-pool 4-level `CR3` page tables (`USER=0` for kernel, `W^X` for Ring-3).
 - `src/cap.rs` / `src/mpu.rs` / `src/ipc.rs`: MAC capability tokens with `O(1)` generation revocation, non-overlapping MPU regions, and 64-byte gated IPC.
-- `src/drivers.rs` / `src/serial.rs` / `src/vga.rs`: capability/MPU-checked `MmioPort`, COM1 (`0x3F8`), and 80x25 VGA (`0xB8000`).
+- `src/drivers.rs` / `src/bus.rs` / `src/serial.rs` / `src/vga.rs`: capability/MPU-checked `MmioPort`, CAN/SPI/I2C/UART/PCIe bus drivers, COM1 (`0x3F8`), and 80x25 VGA (`0xB8000`).
 - `src/sched.rs` / `src/gnc.rs` / `src/audit.rs` / `src/rng.rs`: 100 Hz cyclic WCET scheduler, Joseph-form scalar Kalman estimator, audit ring, and `RDRAND`/`RDTSC` seeding.
 - `src/proofs.rs`: 7 Kani (`CBMC`) proof harnesses.
 
@@ -37,6 +38,14 @@ Pure UEFI (`13,824` bytes `BOOTX64.EFI`):
 ```bash
 cargo build --release --features uefi --target x86_64-unknown-uefi
 ```
+
+ARM64 (`AArch64`) & RISC-V 64 bare-metal:
+```bash
+cargo build --release --features arm64 --target aarch64-unknown-none
+cargo build --release --features riscv64 --target riscv64gc-unknown-none-elf
+```
+
+Prebuilt bootable `exploidus-nano.iso` (BIOS + UEFI) and per-architecture binaries are automatically built in GitHub Actions and attached to tagged `v*` releases.
 
 Kani proofs (Linux):
 ```bash

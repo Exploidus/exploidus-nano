@@ -1,9 +1,13 @@
-name: CI
+name: CI & ISO Release
 
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
+
+permissions:
+  contents: write
 
 jobs:
   verify:
@@ -13,7 +17,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          targets: x86_64-unknown-none, x86_64-unknown-uefi
+          targets: x86_64-unknown-none, x86_64-unknown-uefi, aarch64-unknown-none, riscv64gc-unknown-none-elf
 
       - name: Check formatting
         run: cargo fmt --check
@@ -24,8 +28,58 @@ jobs:
       - name: Run tests
         run: cargo test
 
-      - name: Build bare-metal BIOS target
+      - name: Build bare-metal x86_64 BIOS target
         run: cargo build --release --features baremetal --target x86_64-unknown-none
 
-      - name: Build Pure UEFI target
+      - name: Build Pure UEFI x86_64 target
         run: cargo build --release --features uefi --target x86_64-unknown-uefi
+
+      - name: Build ARM64 (AArch64) target
+        run: cargo build --release --features arm64 --target aarch64-unknown-none
+
+      - name: Build RISC-V 64 target
+        run: cargo build --release --features riscv64 --target riscv64gc-unknown-none-elf
+
+      - name: Build bootable ISO (Multiboot2 BIOS + UEFI)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y grub-pc-bin grub-efi-amd64-bin xorriso mtools
+          mkdir -p iso/boot/grub iso/EFI/BOOT
+          cp target/x86_64-unknown-none/release/exploidus-nano iso/boot/exploidus-nano
+          cp target/x86_64-unknown-uefi/release/exploidus-uefi.efi iso/EFI/BOOT/BOOTX64.EFI
+          cat <<'EOF' > iso/boot/grub/grub.cfg
+          set timeout=1
+          set default=0
+
+          menuentry "Exploidus Nano (Multiboot1 Bare-Metal)" {
+              multiboot /boot/exploidus-nano
+              boot
+          }
+
+          menuentry "Exploidus Nano (Pure UEFI)" {
+              chainloader /EFI/BOOT/BOOTX64.EFI
+          }
+          EOF
+          grub-mkrescue -o exploidus-nano.iso iso
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: exploidus-nano-images
+          path: |
+            exploidus-nano.iso
+            target/x86_64-unknown-none/release/exploidus-nano
+            target/x86_64-unknown-uefi/release/exploidus-uefi.efi
+            target/aarch64-unknown-none/release/exploidus-arm64
+            target/riscv64gc-unknown-none-elf/release/exploidus-riscv64
+
+      - name: Attach ISO & binaries to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            exploidus-nano.iso
+            target/x86_64-unknown-none/release/exploidus-nano
+            target/x86_64-unknown-uefi/release/exploidus-uefi.efi
+            target/aarch64-unknown-none/release/exploidus-arm64
+            target/riscv64gc-unknown-none-elf/release/exploidus-riscv64
