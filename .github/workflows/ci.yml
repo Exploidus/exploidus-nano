@@ -85,3 +85,12 @@ jobs:
             target/x86_64-unknown-uefi/release/exploidus-uefi.efi
             target/aarch64-unknown-none/release/exploidus-arm64
             target/riscv64gc-unknown-none-elf/release/exploidus-riscv64
+
+  kani:
+    name: Kani Formal Verification (CBMC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: model-checking/kani-github-action@v1
+        with:
+          command: cargo kani --lib --output-format terse

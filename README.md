@@ -89,6 +89,19 @@ Kani proofs (Linux):
 cargo kani --lib --output-format terse
 ```
 
+Cycle-accurate microbenchmark (`200,000` iterations, `--release`):
+```bash
+cargo run --release --example bench_nano
+```
+
+| Operation | Latency | CPU Cycles |
+| :--- | :--- | :--- |
+| `CapabilityGate::verify` | `24.01 ns/op` | `59.9 cycles/op` |
+| `IpcEndpoint (send + recv)` | `77.13 ns/op` | `192.5 cycles/op` |
+| `ScalarEstimator (predict+update)` | `12.54 ns/op` | `31.3 cycles/op` |
+| `CanController::transmit (Cap+MPU)` | `56.08 ns/op` | `140.0 cycles/op` |
+| `CyclicScheduler::run_minor_frame` | `5.37 ns/op` | `13.4 cycles/op` |
+
 ## License
 
 `GPL-2.0-only` (see [LICENSE](LICENSE)). Commercial dual-licensing is available for proprietary deployments.
