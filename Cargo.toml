@@ -1,6 +1,6 @@
 [package]
 name = "exploidus-nano"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 authors = ["Rahad Bhuiya <rahadbhuiya2021@gmail.com>", "Sonali Rani"]
 description = "Zero-heap capability-gated micro-unikernel for deterministic x86_64, ARM64 & RISC-V real-time control"
