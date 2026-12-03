@@ -7,6 +7,7 @@ use exploidus_nano::audit::{AuditKind, AuditLog};
 use exploidus_nano::bus::{CanController, CanFrame};
 use exploidus_nano::cap::{CapabilityGate, PERM_ACTUATE, PERM_READ, PERM_WRITE};
 use exploidus_nano::drivers::MmioAuth;
+use exploidus_nano::dtb::{parse_dtb_ptr, BoardMmioLayout, BoardProfile};
 use exploidus_nano::gnc::{ActuatorBus, ScalarEstimator};
 use exploidus_nano::ipc::IpcEndpoint;
 use exploidus_nano::mpu::{MpuTable, REGION_MMIO, REGION_READ, REGION_WRITE};
@@ -18,6 +19,7 @@ global_asm!(
 .section .text._start
 .global _start
 _start:
+    mov x19, x0 // Preserve bootloader-supplied DTB pointer
     ldr x0, =_stack_top
     mov sp, x0
 
@@ -36,6 +38,7 @@ _start:
     str xzr, [x0], #8
     b 1b
 2:
+    mov x0, x19
     bl arm64_kernel_main
 3:
     wfe
@@ -48,7 +51,6 @@ const TASK_GNC: u16 = 1;
 const TASK_TELEM: u16 = 3;
 const RES_THRUSTER: u16 = 0x10;
 const RES_IPC: u16 = 0x20;
-const CAN_MMIO_BASE: u64 = 0x0A00_0000;
 
 fn uart_write_str(s: &str) {
     for &b in s.as_bytes() {
@@ -93,8 +95,14 @@ fn gnc_slot(_frame: u64, _budget_us: u32) -> u32 {
 }
 
 #[no_mangle]
-pub extern "C" fn arm64_kernel_main() -> ! {
-    uart_write_str("[exploidus-nano] booted AArch64 EL1 (PL011 UART, zero-heap)\n");
+pub extern "C" fn arm64_kernel_main(dtb_addr: usize) -> ! {
+    let layout = unsafe { parse_dtb_ptr(dtb_addr, BoardProfile::QemuVirtArm64) }
+        .map(|d| d.layout)
+        .unwrap_or_else(|| BoardMmioLayout::for_profile(BoardProfile::QemuVirtArm64));
+
+    uart_write_str("[exploidus-nano] booted AArch64 EL1 (PL011 UART, zero-heap, board=");
+    uart_write_str(layout.name);
+    uart_write_str(")\n");
 
     let mut gate = CapabilityGate::new(boot_secret_128());
     let mut mpu = MpuTable::new();
@@ -102,12 +110,12 @@ pub extern "C" fn arm64_kernel_main() -> ! {
     let mut sched = CyclicScheduler::new();
     let mut estimator = ScalarEstimator::new(0.0, 1.0, 0.01, 0.25);
     let mut actuator = ActuatorBus::new(RES_THRUSTER);
-    let mut can = CanController::new(CAN_MMIO_BASE, RES_THRUSTER);
+    let mut can = CanController::new(layout.can_base, RES_THRUSTER);
     let mut ipc = IpcEndpoint::new(RES_IPC);
 
     let _ = mpu.grant(
         TASK_GNC,
-        CAN_MMIO_BASE,
+        layout.can_base,
         0x1000,
         REGION_READ | REGION_WRITE | REGION_MMIO,
     );

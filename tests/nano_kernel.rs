@@ -368,3 +368,81 @@ fn bus_drivers_and_smp_enforce_capabilities_and_bounds() {
     assert!(smp.register_cpu(1, false).is_some());
     assert_eq!(smp.online_count(), 2);
 }
+
+fn build_test_fdt(compat: &[u8], uart_reg: u64) -> Vec<u8> {
+    let strings = b"compatible\0reg\0";
+    let mut struct_blk: Vec<u8> = Vec::new();
+    // FDT_BEGIN_NODE ""
+    struct_blk.extend_from_slice(&1u32.to_be_bytes());
+    struct_blk.extend_from_slice(&[0u8; 4]);
+    // FDT_PROP compatible (name_off = 0)
+    struct_blk.extend_from_slice(&3u32.to_be_bytes());
+    struct_blk.extend_from_slice(&(compat.len() as u32).to_be_bytes());
+    struct_blk.extend_from_slice(&0u32.to_be_bytes());
+    struct_blk.extend_from_slice(compat);
+    while !struct_blk.len().is_multiple_of(4) {
+        struct_blk.push(0);
+    }
+    // FDT_BEGIN_NODE "pl011@fe201000"
+    struct_blk.extend_from_slice(&1u32.to_be_bytes());
+    let node_name = b"pl011@fe201000\0";
+    struct_blk.extend_from_slice(node_name);
+    while !struct_blk.len().is_multiple_of(4) {
+        struct_blk.push(0);
+    }
+    // FDT_PROP reg (name_off = 11)
+    struct_blk.extend_from_slice(&3u32.to_be_bytes());
+    struct_blk.extend_from_slice(&8u32.to_be_bytes());
+    struct_blk.extend_from_slice(&11u32.to_be_bytes());
+    struct_blk.extend_from_slice(&uart_reg.to_be_bytes());
+    // FDT_END_NODE, FDT_END_NODE, FDT_END
+    struct_blk.extend_from_slice(&2u32.to_be_bytes());
+    struct_blk.extend_from_slice(&2u32.to_be_bytes());
+    struct_blk.extend_from_slice(&9u32.to_be_bytes());
+
+    let off_struct = 40u32;
+    let size_struct = struct_blk.len() as u32;
+    let off_strings = off_struct + size_struct;
+    let size_strings = strings.len() as u32;
+    let total_size = off_strings + size_strings;
+
+    let mut fdt = Vec::with_capacity(total_size as usize);
+    fdt.extend_from_slice(&exploidus_nano::dtb::FDT_MAGIC.to_be_bytes());
+    fdt.extend_from_slice(&total_size.to_be_bytes());
+    fdt.extend_from_slice(&off_struct.to_be_bytes());
+    fdt.extend_from_slice(&off_strings.to_be_bytes());
+    fdt.extend_from_slice(&0u32.to_be_bytes()); // off_mem_rsvmap
+    fdt.extend_from_slice(&17u32.to_be_bytes()); // version
+    fdt.extend_from_slice(&16u32.to_be_bytes()); // last_comp_version
+    fdt.extend_from_slice(&0u32.to_be_bytes()); // boot_cpuid_phys
+    fdt.extend_from_slice(&size_strings.to_be_bytes());
+    fdt.extend_from_slice(&size_struct.to_be_bytes());
+    fdt.extend_from_slice(&struct_blk);
+    fdt.extend_from_slice(strings);
+    fdt
+}
+
+#[test]
+fn dtb_parser_resolves_board_mmio_profiles_and_rejects_corrupt() {
+    use exploidus_nano::dtb::{parse_dtb, BoardProfile, UartKind};
+
+    let rpi4_dtb = build_test_fdt(b"raspberrypi,4-model-b\0brcm,bcm2711\0", 0xFE20_1000);
+    let parsed = parse_dtb(&rpi4_dtb, BoardProfile::QemuVirtArm64).expect("valid rpi4 dtb");
+    assert_eq!(parsed.layout.profile, BoardProfile::RaspberryPi4Bcm2711);
+    assert_eq!(parsed.layout.uart_base, 0xFE20_1000);
+    assert_eq!(parsed.layout.uart_kind, UartKind::Pl011);
+    assert_eq!(parsed.layout.spi_base, 0xFE20_4000);
+    assert_eq!(parsed.dtb_uart_override, Some(0xFE20_1000));
+
+    let sifive_dtb = build_test_fdt(b"sifive,hifive-unmatched-a00\0", 0x1001_0000);
+    let parsed_rv =
+        parse_dtb(&sifive_dtb, BoardProfile::QemuVirtRiscV64).expect("valid sifive dtb");
+    assert_eq!(parsed_rv.layout.profile, BoardProfile::SiFiveUnmatched);
+    assert_eq!(parsed_rv.layout.uart_base, 0x1001_0000);
+    assert_eq!(parsed_rv.layout.uart_kind, UartKind::Ns16550a);
+
+    // Corrupt magic must be rejected safely
+    let mut bad = rpi4_dtb.clone();
+    bad[0] = 0x00;
+    assert!(parse_dtb(&bad, BoardProfile::QemuVirtArm64).is_none());
+}

@@ -5,6 +5,7 @@ pub mod audit;
 pub mod bus;
 pub mod cap;
 pub mod drivers;
+pub mod dtb;
 pub mod gnc;
 pub mod ipc;
 pub mod mpu;
